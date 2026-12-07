@@ -218,3 +218,17 @@ If a release was created with a fault, delete it with `gh release delete vX.Y.Z 
 ## License
 
 luns is licensed under the Apache License, Version 2.0. The full text is in [LICENSE](LICENSE).
+
+## Why?
+
+<rant>
+
+Lens has caused me ([luna](https://l4.pm)) a lot of headaches:
+1. Sometimes the UI is just gone, complete gray screen, and a restart of Lens does not work to bring it back.
+2. Sometimes the connection fails but the UI doesn't properly tell me what is going on and leaves me in async design hell (and then I'm forced to restart it).
+3. The UI loads for the cluster but it starts at 0 pods and depending on network conditions it can take from 0 to 100 seconds for it to load and it's infuriating. Please, give me a loading bar.
+4. The tab design does not really work (this could be PEBKAC), but you can't open two clusters at once (????), clicking on one just makes your tab be replaced by the other cluster, this doesn't make any sense to me (and the tab replacements imply a reconnection, so depending on network conditions I wait 0 to 100 seconds _again_).
+
+These and other things have left me with too many headaches. Lens is a great product, but given it's not open source there is no way I could make those patches or redesigns into things that I would personally expect, hence creating Luns.
+
+</rant>
