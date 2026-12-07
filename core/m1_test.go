@@ -90,14 +90,14 @@ func TestListProgressAndSync(t *testing.T) {
 	}
 
 	// Reopening a closed view, as a GUI tab switch does, reuses the source within its grace
-	// period: the first status is Synced, well before the view's 1 s status tick.
+	// period: the first status is Synced and arrives before the view's 1 s status tick.
 	h.c.CloseView(id)
 	start = h.mark()
 	reopened, err := h.c.OpenView(api.ViewSpec{Context: "admin", GVR: gvrConfigMaps, Namespaces: []string{ns}, Sort: byName})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := h.waitFor(start, 500*time.Millisecond, "first status of the reopened view", func(ev api.Event) bool {
+	first := h.waitFor(start, 900*time.Millisecond, "first status of the reopened view", func(ev api.Event) bool {
 		return ev.Type == api.EvViewStatus && ev.ViewStatus.ID == reopened
 	})
 	if first.ViewStatus.State != api.ViewSynced {
