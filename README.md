@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/banner.png" alt="luns"></p>
 
-luns is a desktop Kubernetes client for a small team, built as a stable replacement for Lens. It has two frontends over one Go library: an Electron GUI and a terminal UI. Both read the real kubeconfig, connect to every open cluster concurrently, and show an explicit state for every cluster and every list, including the real error text when a connection fails.
+luns is a desktop Kubernetes client for a small team, built as a stable replacement for Lens. It has two frontends over one Go library: an Electron GUI and a terminal UI. Both read the real kubeconfig, connect to every open cluster concurrently, and show an explicit state for every cluster.
 
 ![The luns GUI with Pods, a Pod overview, and the merged log of a Deployment](docs/images/screenshot.png)
 
@@ -18,16 +18,27 @@ How luns works is described in [docs/architecture.md](docs/architecture.md).
 ```sh
 git clone git@github.com:NovelAI/luns.git luns
 cd luns
+
+# for GUI (installs electron dependencies, etc, works on Windows and Linux):
+make run-gui
+
+# for just CLI:
 make build
+bin/luns # terminal UI
+bin/luns-sidecar # core backend (no need to run this)
+bin/luns-debug # CLI interface for debugging
 ```
 
-`make build` puts three binaries in `bin/`:
+## Electron GUI
 
-| Binary | Purpose |
-|---|---|
-| `luns` | Terminal UI. |
-| `luns-sidecar` | Backend process for the GUI. The GUI starts it; it is not run by hand. |
-| `luns-debug` | Headless CLI over the same library, for diagnosing connection problems. |
+### Run from source
+
+```sh
+make run-gui
+```
+
+`make run-gui` builds the binaries, installs the GUI dependencies when `gui/package.json` or `gui/package-lock.json` changed, and starts the GUI in development mode with the sidecar from `bin/`.
+
 
 ## Terminal UI
 
@@ -59,16 +70,6 @@ Keys follow k9s where an equivalent exists. `?` shows the keys for the current k
 | `ctrl-t`, `ctrl-w`, `[`, `]`, `1` to `9` | Open, close, cycle, and jump to tabs. |
 
 Edit uses `$VISUAL`, then `$EDITOR`, then `vi`. The TUI writes its tab state and log to `$XDG_STATE_HOME/luns`, or `~/.local/state/luns` when `XDG_STATE_HOME` is unset.
-
-## GUI
-
-### Run from source
-
-```sh
-make run-gui
-```
-
-`make run-gui` builds the binaries, installs the GUI dependencies when `gui/package.json` or `gui/package-lock.json` changed, and starts the GUI in development mode with the sidecar from `bin/`.
 
 ### Packages
 
