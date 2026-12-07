@@ -1,0 +1,10 @@
+/bin/
+/gui/node_modules/
+/gui/dist/
+/gui/out/
+/gui/release/
+*.test
+.DS_Store
+
+# Agent worktrees created by Claude Code.
+.claude/worktrees/

@@ -1,0 +1,308 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Every commit gets a full run; runs are not cancelled when a newer push arrives,
+# so that each commit on main has a result.
+
+jobs:
+  # Go vet and every envtest-backed test (core, sidecar, TUI) with the race detector.
+  envtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: go vet ./...
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then echo "not gofmt-formatted:"; echo "$unformatted"; exit 1; fi
+      - name: install envtest binaries
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.35.x -p path)" >> "$GITHUB_ENV"
+      - name: test
+        run: go test -race ./... -count=1 -timeout 20m
+
+  # Logs, exec, port-forward, and metrics tests that need running pods, on kind with metrics-server.
+  e2e-kind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: luns
+      - name: install metrics-server
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml
+          # kind kubelets serve self-signed certificates.
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=180s
+          # The first pod samples appear after one scrape interval.
+          for i in $(seq 1 30); do kubectl top pod -n kube-system >/dev/null 2>&1 && break; sleep 5; done
+      - name: install envtest binaries
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.35.x -p path)" >> "$GITHUB_ENV"
+      - name: e2e
+        env:
+          LUNS_E2E: "1"
+          LUNS_E2E_CONTEXT: kind-luns
+        run: |
+          export LUNS_E2E_KUBECONFIG="$HOME/.kube/config"
+          go test ./core/ ./tui/ -run E2E -count=1 -timeout 20m -v
+
+  # GUI typecheck and Playwright tests, on the built renderer and on the Vite dev server,
+  # including the cluster test against kind with metrics-server.
+  gui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: luns
+      # The cluster test checks the CPU and MEM columns of Pods.
+      - name: install metrics-server
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml
+          # kind kubelets serve self-signed certificates.
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=180s
+          # The first pod samples appear after one scrape interval.
+          for i in $(seq 1 30); do kubectl top pod -n kube-system >/dev/null 2>&1 && break; sleep 5; done
+      - name: build sidecar
+        run: make build
+      - name: install GUI dependencies
+        working-directory: gui
+        run: |
+          npm ci
+          npx playwright install-deps chromium
+          sudo apt-get install -y xvfb
+          # Ubuntu 24.04 blocks the unprivileged user namespaces that Electron's sandbox uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: typecheck
+        working-directory: gui
+        run: npm run typecheck
+      - name: GUI tests, built renderer
+        working-directory: gui
+        run: |
+          kubectl config view --minify --flatten --context kind-luns > "$RUNNER_TEMP/kind-kubeconfig"
+          LUNS_E2E_KUBECONFIG="$RUNNER_TEMP/kind-kubeconfig" xvfb-run -a npm test
+      - name: GUI tests, Vite dev server
+        working-directory: gui
+        run: LUNS_E2E_KUBECONFIG="$RUNNER_TEMP/kind-kubeconfig" xvfb-run -a npm run test:dev
+      - name: upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-test-results
+          path: gui/test-results/
+
+  # macOS is the team's main platform. GitHub's macOS runners have no Docker, so there is no kind
+  # cluster here: the job runs the envtest suite, the GUI tests that need no cluster, and builds the
+  # unsigned arm64 app and runs the safe-mode test against the packaged build.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: install envtest binaries
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.35.x -p path)" >> "$GITHUB_ENV"
+      - name: go test
+        run: go test -race ./... -count=1 -timeout 20m
+      - name: build sidecar
+        run: make build
+      - name: GUI typecheck and tests without a cluster
+        working-directory: gui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run test:dev
+      - name: package the app and test the packaged build
+        working-directory: gui
+        run: |
+          node scripts/build-sidecar.mjs arm64
+          npx electron-builder --mac --arm64 --dir --publish never
+          LUNS_E2E_APP="$PWD/release/mac-arm64/luns.app/Contents/MacOS/luns" npx playwright test -g "safe mode"
+      - name: upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-gui-test-results
+          path: gui/test-results/
+
+  memory:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install envtest binaries
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.35.x -p path)" >> "$GITHUB_ENV"
+      - name: memory budget
+        env:
+          LUNS_MEMTEST: "1"
+        run: go test ./core/ -run TestMemory50k -count=1 -timeout 20m -v
+
+  # Builds the Linux AppImages on pushes to main, v* tags, and manual runs, after the tests pass.
+  # Each arch builds on a native runner, so the safe-mode test runs against every AppImage
+  # before upload. APPIMAGE_EXTRACT_AND_RUN in test-package.sh avoids the need for FUSE.
+  package-linux:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    needs: [envtest, gui]
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: install GUI dependencies
+        working-directory: gui
+        run: |
+          npm ci
+          npx playwright install-deps chromium
+          sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          # Ubuntu 24.04 blocks the unprivileged user namespaces that Electron's sandbox uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: build the AppImage
+        working-directory: gui
+        run: |
+          npm run build
+          node scripts/build-sidecar.mjs --os linux ${{ matrix.arch }}
+          npx electron-builder --linux --${{ matrix.arch }} --publish never
+      - name: test the AppImage
+        working-directory: gui
+        run: sh scripts/test-package.sh release/*.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luns-linux-${{ matrix.arch }}
+          path: gui/release/*.AppImage
+          retention-days: 14
+          if-no-files-found: error
+      - name: upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-${{ matrix.arch }}-test-results
+          path: gui/test-results/
+
+  # Builds the unsigned macOS arm64 and x64 .dmg and .zip under the same conditions as
+  # package-linux. The safe-mode test runs against the arm64 app from both the .dmg and the
+  # .zip, and against the x64 .dmg when Rosetta is available on the runner.
+  package-macos:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    needs: [macos]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: build the packages
+        working-directory: gui
+        run: |
+          npm ci
+          npm run dist:mac
+      - name: test the packages
+        working-directory: gui
+        run: |
+          sh scripts/test-package.sh release/luns-*-mac-arm64.dmg release/luns-*-mac-arm64.zip
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sh scripts/test-package.sh release/luns-*-mac-x64.dmg
+          else
+            echo "::notice::Rosetta is not available, the x64 package was not tested"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luns-macos
+          path: |
+            gui/release/*.dmg
+            gui/release/*.zip
+          retention-days: 14
+          if-no-files-found: error
+      - name: upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-macos-test-results
+          path: gui/test-results/
+
+  # Publishes the packages of a pushed v* tag as a GitHub Release. The tag must match the
+  # version in gui/package.json, which names the files.
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [package-linux, package-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: check the tag against the package version
+        run: |
+          version=$(node -p 'require("./gui/package.json").version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match gui/package.json version $version"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: luns-*
+          path: packages
+          merge-multiple: true
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l packages
+          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --title "luns $GITHUB_REF_NAME" --generate-notes

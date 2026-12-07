@@ -1,0 +1,40 @@
+{
+  "name": "luns",
+  "productName": "luns",
+  "version": "0.1.2",
+  "description": "Desktop Kubernetes client",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "out/main.js",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build-main.mjs && vite build",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "dist:mac": "npm run build && node scripts/build-sidecar.mjs --os mac arm64 x64 && electron-builder --mac --arm64 --x64 --publish never",
+    "dist:linux": "npm run build && node scripts/build-sidecar.mjs --os linux x64 arm64 && electron-builder --linux --x64 --arm64 --publish never",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "npm run build && playwright test",
+    "test:dev": "node scripts/build-main.mjs && LUNS_E2E_DEV=1 playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@tanstack/react-virtual": "3.14.26",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/xterm": "6.0.0",
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "monaco-editor": "0.54.0",
+    "monaco-yaml": "5.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.7",
+    "yaml": "2.9.1"
+  }
+}
