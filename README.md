@@ -13,6 +13,10 @@ How luns works is described in [docs/architecture.md](docs/architecture.md).
 - Node 24 or later, for the GUI only.
 - A kubeconfig with at least one context. Exec plugins referenced by the kubeconfig, such as `gke-gcloud-auth-plugin` or `kubelogin`, must be installed and logged in, as for `kubectl`.
 
+## Run from a release
+
+Released versions are on the [Releases page](https://github.com/NovelAI/luns/releases): unsigned `.dmg` and `.zip` files for macOS arm64 and x64, and AppImages for Linux x64 and arm64.
+
 ## Build
 
 ```sh
@@ -72,8 +76,6 @@ Keys follow k9s where an equivalent exists. `?` shows the keys for the current k
 Edit uses `$VISUAL`, then `$EDITOR`, then `vi`. The TUI writes its tab state and log to `$XDG_STATE_HOME/luns`, or `~/.local/state/luns` when `XDG_STATE_HOME` is unset.
 
 ### Packages
-
-Released versions are on the [Releases page](https://github.com/NovelAI/luns/releases): unsigned `.dmg` and `.zip` files for macOS arm64 and x64, and AppImages for Linux x64 and arm64. [Releases](#releases) describes how a release is made.
 
 CI also builds the packages on every push to `main` and attaches them to the workflow run as artifacts: `luns-macos`, `luns-linux-x64`, and `luns-linux-arm64`. They are kept for 14 days. Download them from the run page under Actions, or with `gh run download <run-id> -n luns-macos`. Each package passes the safe-mode GUI test before upload.
 
@@ -221,7 +223,7 @@ luns is licensed under the Apache License, Version 2.0. The full text is in [LIC
 
 ## Why?
 
-<rant>
+`<rant>`
 
 Lens has caused me ([luna](https://l4.pm)) a lot of headaches:
 1. Sometimes the UI is just gone, complete gray screen, and a restart of Lens does not work to bring it back.
@@ -231,4 +233,4 @@ Lens has caused me ([luna](https://l4.pm)) a lot of headaches:
 
 These and other things have left me with too many headaches. Lens is a great product, but given it's not open source there is no way I could make those patches or redesigns into things that I would personally expect, hence creating Luns.
 
-</rant>
+`</rant>`
