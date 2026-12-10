@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import * as P from "../api/protocol";
 import type { StartExecResult } from "../api/protocol";
 import { client, errText } from "../lib/rpc";
+import { bridge } from "../lib/session";
 import type { DockTab } from "../lib/store";
 
 declare global {
@@ -45,6 +46,16 @@ export function TerminalTab({ tab, active }: { tab: DockTab; active: boolean }) 
     term.loadAddon(fit);
     term.loadAddon(search);
     term.open(host.current!);
+    // Ctrl+Shift+C copies the selection, as in other terminals on Linux. xterm.js sends nothing to
+    // the shell for this key and Chromium has no default action for it, so it did nothing before.
+    term.attachCustomKeyEventHandler((e) => {
+      if (!(e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "c")) return true;
+      if (e.type === "keydown") {
+        e.preventDefault();
+        if (term.hasSelection()) bridge.copyText(term.getSelection());
+      }
+      return false;
+    });
     // TODO: ENABLE THE WEBGL RENDERER BY DEFAULT. With @xterm/addon-webgl 0.19 on Electron 45
     // glyphs render at a fraction of the cell size on a 2x display, so it is opt-in through
     // localStorage "luns.webglTerminal" = "1" until that is fixed upstream.

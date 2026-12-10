@@ -697,6 +697,17 @@ test.describe("cluster", () => {
           { timeout: 20_000 },
         )
         .toMatch(/^luns-42$/m);
+      // Ctrl+Shift+C copies the terminal selection to the clipboard.
+      await app.evaluate(({ clipboard }) => clipboard.writeText(""));
+      await page.evaluate(() => {
+        type Term = { selectLines(start: number, end: number): void; buffer: { active: { length: number; getLine(i: number): { translateToString(trim: boolean): string } | undefined } } };
+        const w = window as unknown as { __lunsTerms?: Record<string, Term> };
+        const t = Object.values(w.__lunsTerms ?? {}).pop()!;
+        const b = t.buffer.active;
+        for (let i = 0; i < b.length; i++) if (b.getLine(i)?.translateToString(true) === "luns-42") t.selectLines(i, i);
+      });
+      await page.keyboard.press("Control+Shift+C");
+      await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("luns-42");
       await shot(page, "07-exec");
 
       // Killing the sidecar: main restarts it, the renderer reconnects and reopens its views,
