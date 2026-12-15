@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { ObjectRef } from "../src/api/types";
 import { COMPATIBLE_STATE_VERSIONS, STATE_VERSION, type Bounds, type ColumnLayout, type RendererState, type SavedState, type SavedTab } from "../src/lib/bridge";
 
 // writeAtomic writes through a temporary file and a rename, so a crash cannot leave a partial file.
@@ -19,10 +20,37 @@ function validTab(t: unknown): t is SavedTab {
   return typeof g.group === "string" && typeof g.version === "string" && typeof g.resource === "string";
 }
 
+function validRef(r: unknown): r is ObjectRef {
+  if (!isObj(r) || typeof r.context !== "string" || typeof r.name !== "string" || !isObj(r.gvr)) return false;
+  const g = r.gvr;
+  return typeof g.group === "string" && typeof g.version === "string" && typeof g.resource === "string" && (r.namespace === undefined || typeof r.namespace === "string");
+}
+
+const count = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
+
+// pinnedFields keeps the view position of a pinned tab. Anything malformed is dropped on its own,
+// so a bad selection never costs the user the tab.
+function pinnedFields(t: SavedTab): Partial<SavedTab> {
+  if (t.pinned !== true) return {};
+  const out: Partial<SavedTab> = { pinned: true };
+  if (typeof t.selectedKey === "string") {
+    out.selectedKey = t.selectedKey;
+    out.selected = count(t.selected) ?? 0;
+  }
+  const top = count(t.scrollTop);
+  if (top !== undefined) out.scrollTop = top;
+  if (validRef(t.detail)) {
+    const d = t.detail;
+    out.detail = { context: d.context, gvr: { group: d.gvr.group, version: d.gvr.version, resource: d.gvr.resource }, name: d.name, ...(d.namespace !== undefined ? { namespace: d.namespace } : {}) };
+  }
+  return out;
+}
+
 function cleanTab(t: SavedTab): SavedTab {
   const s: Record<string, unknown> = isObj(t.search) ? t.search : {};
   const o: Record<string, unknown> = isObj(t.sort) ? t.sort : {};
   return {
+    ...pinnedFields(t),
     context: t.context,
     gvr: { group: t.gvr.group, version: t.gvr.version, resource: t.gvr.resource },
     namespaces: Array.isArray(t.namespaces) ? t.namespaces.filter((n) => typeof n === "string") : [],

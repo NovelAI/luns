@@ -402,6 +402,9 @@ input[type="checkbox"] {
   flex: none;
   overflow-x: auto;
   overflow-y: hidden;
+  /* A classic scrollbar (Linux, or macOS with scrollbars always shown) takes half the bar's height
+     and clips the tabs; the wheel scrolls instead and the active tab is kept in view. */
+  scrollbar-width: none;
 }
 .tab {
   display: flex;
@@ -455,12 +458,27 @@ input[type="checkbox"] {
 .tab-x:hover {
   color: var(--text);
 }
+.tab-pin-box {
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 18px;
+  color: var(--muted);
+}
+.tab-active .tab-pin-box {
+  color: var(--accent);
+}
+/* A divider after the last pinned tab separates the pinned group from the rest. */
+.tab-pinned:not(:has(+ .tab-pinned)) {
+  border-right-color: var(--muted);
+}
 .tab-new {
   border: 0;
   background: transparent;
   font-size: 16px;
   height: 28px;
   padding: 0 10px;
+  flex: none;
   color: var(--muted);
 }
 

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { createFromYaml } from "./lib/actions";
 import { gvrKey } from "./lib/format";
 import { copyDiagnostics, bridge } from "./lib/session";
-import { activeTab, closeTab, getState, newTab, openTab, setState, updateTab, useStore } from "./lib/store";
+import { activeTab, closeTab, getState, newTab, openTab, setState, toast, updateTab, useStore } from "./lib/store";
 import { Banners, Dock, Hotbar, PortForwardList, Sidebar, StatusBar, TabBar, Toasts } from "./components/Chrome";
 import { DialogHost } from "./components/Dialogs";
 import { ResourceView } from "./components/ResourceView";
@@ -42,7 +42,8 @@ export function App() {
         const c = cur?.context ?? s.contexts[0]?.name;
         if (c) openTab(newTab(c));
       } else if (a === "close-tab") {
-        if (cur) closeTab(cur.id);
+        if (cur?.pinned) toast("info", "Pinned tabs stay open. Right-click the tab to unpin it.");
+        else if (cur) closeTab(cur.id);
       } else if (a === "create") void createFromYaml();
       else if (a === "settings") setState({ page: "settings" });
       else if (a === "port-forwards") setState({ pfOpen: true });
