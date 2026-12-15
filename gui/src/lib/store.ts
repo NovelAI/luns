@@ -38,6 +38,9 @@ export interface Tab {
   detail: DetailTarget | null;
   // Details visited before the current one through links inside the detail panel.
   detailBack: DetailTarget[];
+  // A pinned tab sits before the unpinned ones, cannot be closed until unpinned, and keeps its
+  // selection and detail across launches.
+  pinned: boolean;
 }
 
 export interface DockTab {
@@ -156,7 +159,37 @@ export function newId(prefix: string): string {
 // ---- tabs ----
 
 export function tabFromSaved(t: SavedTab): Tab {
-  return { ...t, id: newId("t"), selected: 0, selectedKey: null, scrollTop: 0, detail: null, detailBack: [] };
+  return {
+    id: newId("t"),
+    context: t.context,
+    gvr: t.gvr,
+    namespaces: t.namespaces,
+    search: t.search,
+    sort: t.sort,
+    selected: t.selected ?? 0,
+    selectedKey: t.selectedKey ?? null,
+    scrollTop: t.scrollTop ?? 0,
+    detail: t.detail ? { ref: t.detail } : null,
+    detailBack: [],
+    pinned: t.pinned === true,
+  };
+}
+
+export function savedTab(t: Tab): SavedTab {
+  const base: SavedTab = { context: t.context, gvr: t.gvr, namespaces: t.namespaces, search: t.search, sort: { column: t.sort.column, desc: t.sort.desc } };
+  if (!t.pinned) return base;
+  return {
+    ...base,
+    pinned: true,
+    ...(t.selectedKey !== null ? { selectedKey: t.selectedKey, selected: t.selected } : {}),
+    scrollTop: Math.round(t.scrollTop),
+    ...(t.detail ? { detail: t.detail.ref } : {}),
+  };
+}
+
+// pinnedFirst moves pinned tabs before the others and keeps the order within each group.
+export function pinnedFirst(tabs: Tab[]): Tab[] {
+  return [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)];
 }
 
 export function newTab(context: string, gvr: GVR = PODS): Tab {
@@ -172,6 +205,7 @@ export function newTab(context: string, gvr: GVR = PODS): Tab {
     scrollTop: 0,
     detail: null,
     detailBack: [],
+    pinned: false,
   };
 }
 
@@ -189,10 +223,23 @@ export function openTab(t: Tab): void {
   setState((s) => ({ tabs: [...s.tabs, t], activeTab: t.id, page: "main" }));
 }
 
+// setPinned pins a tab to the end of the pinned group, or unpins it to the start of the rest,
+// so the tab moves as little as possible.
+export function setPinned(id: string, pinned: boolean): void {
+  setState((s) => {
+    const t = s.tabs.find((x) => x.id === id);
+    if (!t || t.pinned === pinned) return {};
+    const rest = s.tabs.filter((x) => x.id !== id);
+    const at = rest.filter((x) => x.pinned).length;
+    return { tabs: [...rest.slice(0, at), { ...t, pinned }, ...rest.slice(at)] };
+  });
+}
+
+// closeTab ignores a pinned tab, so a stray Cmd+W or middle click cannot drop it.
 export function closeTab(id: string): void {
   setState((s) => {
     const i = s.tabs.findIndex((t) => t.id === id);
-    if (i < 0) return {};
+    if (i < 0 || s.tabs[i].pinned) return {};
     const tabs = s.tabs.filter((t) => t.id !== id);
     let active = s.activeTab;
     if (active === id) active = tabs[Math.min(i, tabs.length - 1)]?.id ?? null;

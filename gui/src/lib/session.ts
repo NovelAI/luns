@@ -4,7 +4,7 @@ import * as P from "../api/protocol";
 import type { ContextInfo, PortForwardStatus, ResourceKind } from "../api/types";
 import type { LunsBridge, RendererState } from "./bridge";
 import { client, errText } from "./rpc";
-import { addBanner, getState, setState, subscribe, tabFromSaved, toast } from "./store";
+import { addBanner, getState, pinnedFirst, savedTab, setState, subscribe, tabFromSaved, toast } from "./store";
 
 declare global {
   interface Window {
@@ -37,11 +37,13 @@ export async function startSession(): Promise<void> {
   bridge.onZoom((zoom) => setState({ zoom }));
   const info = await bridge.init();
   const st = info.state;
-  const tabs = st?.tabs.map(tabFromSaved) ?? [];
+  const saved = st?.tabs.map(tabFromSaved) ?? [];
+  // The active index refers to the file's order, so it is resolved before pinned tabs move first.
+  const active = saved[st?.activeTab ?? 0]?.id ?? null;
   setState({
     init: info,
-    tabs,
-    activeTab: tabs[st?.activeTab ?? 0]?.id ?? null,
+    tabs: pinnedFirst(saved),
+    activeTab: active,
     columnWidths: st?.columnWidths ?? {},
     columnLayout: st?.columnLayout ?? {},
     zoom: info.zoom,
@@ -143,13 +145,7 @@ function persistState(): void {
       timer = null;
       const s = getState();
       const rs: RendererState = {
-        tabs: s.tabs.map((t) => ({
-          context: t.context,
-          gvr: t.gvr,
-          namespaces: t.namespaces,
-          search: t.search,
-          sort: { column: t.sort.column, desc: t.sort.desc },
-        })),
+        tabs: s.tabs.map(savedTab),
         activeTab: Math.max(0, s.tabs.findIndex((t) => t.id === s.activeTab)),
         columnWidths: s.columnWidths,
         columnLayout: s.columnLayout,
@@ -177,7 +173,7 @@ export async function copyDiagnostics(): Promise<void> {
     "",
     "== renderer ==",
     `socket: ${s.conn}, sidecar version ${s.version || "unknown"}`,
-    `tabs: ${s.tabs.map((t) => `${t.context}:${t.gvr.resource}`).join(", ") || "none"}`,
+    `tabs: ${s.tabs.map((t) => `${t.context}:${t.gvr.resource}${t.pinned ? " (pinned)" : ""}`).join(", ") || "none"}`,
   ].join("\n");
   await bridge.copyDiagnostics((text ?? "") + "\n" + extra);
   toast("info", "Diagnostics copied to the clipboard");

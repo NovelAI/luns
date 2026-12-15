@@ -1,5 +1,5 @@
 // Window chrome: hotbar, sidebar, tab bar, dock, status bar, toasts, and banners.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as P from "../api/protocol";
 import type { ContextInfo, GVR, PortForwardStatus } from "../api/types";
 import { gvrKey, highlightFor, sameGVR, tint } from "../lib/format";
@@ -15,6 +15,7 @@ import {
   focusContext,
   newTab,
   openTab,
+  setPinned,
   setState,
   updateTab,
   useStore,
@@ -22,6 +23,7 @@ import {
   type Tab,
 } from "../lib/store";
 import { LogTab } from "./LogTab";
+import { ContextMenu, MenuItem, MenuSep } from "./Menu";
 import { Splitter } from "./ResourceView";
 import { TerminalTab } from "./TerminalTab";
 
@@ -145,6 +147,15 @@ export function Sidebar({ tab }: { tab: Tab | null }) {
   );
 }
 
+// PinIcon marks a pinned tab where its close button would be.
+function PinIcon() {
+  return (
+    <svg className="tab-pin" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+      <path d="M10.5 1.5 14.5 5.5 13 6 10.5 8.5 10 12 8.5 13.5 5.8 10.8 2 14.6 1.4 14 5.2 10.2 2.5 7.5 4 6 7.5 5.5 10 3Z" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function TabBar() {
   const tabs = useStore((s) => s.tabs);
   const activeId = useStore((s) => s.activeTab);
@@ -165,10 +176,14 @@ export function TabBar() {
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
-  // Keep the active tab in view when it changes or tabs open and close.
+  // Keep the active tab in view when it changes or tabs open, close, or move (pinning reorders them).
+  const order = tabs.map((t) => t.id).join(" ");
   useEffect(() => {
     bar.current?.querySelector(".tab-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeId, tabs.length]);
+  }, [activeId, order]);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const menuTab = menu ? tabs.find((t) => t.id === menu.id) : undefined;
   return (
     <div className="tabbar" ref={bar} data-testid="tabbar">
       {tabs.map((t) => {
@@ -179,13 +194,18 @@ export function TabBar() {
         return (
           <div
             key={t.id}
-            className={`tab ${t.id === activeId ? "tab-active" : ""}`}
+            className={`tab ${t.id === activeId ? "tab-active" : ""} ${t.pinned ? "tab-pinned" : ""}`}
             style={hl ? { background: tint(hl.color, t.id === activeId ? 34 : 20), boxShadow: `inset 0 -2px 0 ${hl.color}` } : undefined}
             onMouseDown={(e) => {
               if (e.button === 1) closeTab(t.id);
-              else setState({ activeTab: t.id, page: "main" });
+              else if (e.button === 0) setState({ activeTab: t.id, page: "main" });
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ x: e.clientX, y: e.clientY, id: t.id });
             }}
             data-testid="tab"
+            data-pinned={t.pinned ? "true" : undefined}
           >
             <span className={`dot dot-${st}`} />
             <span className="tab-ctx" title={t.context}>
@@ -193,16 +213,22 @@ export function TabBar() {
             </span>
             <span className="tab-kind">{kindLabel(t.gvr, kind)}</span>
             {t.namespaces.length > 0 && <span className="tab-ns mono">{t.namespaces.join(",")}</span>}
-            <button
-              className="tab-x"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                closeTab(t.id);
-              }}
-            >
-              ×
-            </button>
+            {t.pinned ? (
+              <span className="tab-pin-box" title="Pinned. Right-click to unpin." data-testid="tab-pin">
+                <PinIcon />
+              </span>
+            ) : (
+              <button
+                className="tab-x"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(t.id);
+                }}
+              >
+                ×
+              </button>
+            )}
           </div>
         );
       })}
@@ -217,6 +243,30 @@ export function TabBar() {
       >
         +
       </button>
+      {menu && menuTab && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu} testId="tab-menu">
+          <MenuItem
+            testId="tab-pin-toggle"
+            onClick={() => {
+              setPinned(menuTab.id, !menuTab.pinned);
+              closeMenu();
+            }}
+          >
+            {menuTab.pinned ? "Unpin tab" : "Pin tab"}
+          </MenuItem>
+          <MenuSep />
+          <MenuItem
+            testId="tab-close"
+            disabled={menuTab.pinned}
+            onClick={() => {
+              closeTab(menuTab.id);
+              closeMenu();
+            }}
+          >
+            Close tab<span className="menu-key">{menuTab.pinned ? "unpin first" : "Cmd+W"}</span>
+          </MenuItem>
+        </ContextMenu>
+      )}
     </div>
   );
 }

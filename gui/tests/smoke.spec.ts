@@ -1449,3 +1449,93 @@ test("an overflowing tab bar keeps its tabs whole and scrolls with the wheel", a
     await close(app, userData);
   }
 });
+
+test("pinned tabs come first, stay open, and are restored with their view on an unreachable cluster", async () => {
+  const userData = scratch("pinned");
+  // Both contexts point at a closed local port, so every connection fails at once.
+  const kc = path.join(userData, "kubeconfig");
+  fs.writeFileSync(
+    kc,
+    [
+      "apiVersion: v1",
+      "kind: Config",
+      "clusters: [{name: down, cluster: {server: 'https://127.0.0.1:1'}}]",
+      "users: [{name: u, user: {token: t}}]",
+      "contexts: [{name: pinned-ctx, context: {cluster: down, user: u}}, {name: other-ctx, context: {cluster: down, user: u}}]",
+      "current-context: pinned-ctx",
+      "",
+    ].join("\n"),
+  );
+  const env = { KUBECONFIG: kc, LUNS_CONFIG: path.join(userData, "config.yaml"), LUNS_USER_DATA_DIR: userData };
+  const stateFile = path.join(userData, "state.json");
+  const deploy = { group: "apps", version: "v1", resource: "deployments" };
+  const pods = { group: "", version: "v1", resource: "pods" };
+  const search = (query: string) => ({ query, caseSensitive: false, regex: false });
+  const ref = { context: "pinned-ctx", gvr: deploy, namespace: "prod", name: "web" };
+  // The pinned tab is second in the file and still opens first.
+  fs.writeFileSync(
+    stateFile,
+    JSON.stringify({
+      version: 2,
+      activeTab: 1,
+      columnWidths: {},
+      tabs: [
+        { context: "other-ctx", gvr: pods, namespaces: [], search: search(""), sort: { column: "", desc: false } },
+        { context: "pinned-ctx", gvr: deploy, namespaces: ["prod"], search: search("web"), sort: { column: "Name", desc: true }, pinned: true, selected: 0, selectedKey: "prod/web", detail: ref },
+      ],
+    }),
+  );
+  let { app, page } = await launch(env);
+  const tabs = page.getByTestId("tab");
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(0)).toHaveAttribute("data-pinned", "true");
+  await expect(tabs.nth(0)).toHaveClass(/tab-active/);
+  await expect(tabs.nth(0).locator(".tab-ctx")).toHaveAttribute("title", "pinned-ctx");
+  await expect(tabs.nth(0).getByTestId("tab-pin")).toBeVisible();
+  await expect(tabs.nth(0).locator(".tab-x")).toHaveCount(0);
+  await expect(tabs.nth(1).locator(".tab-x")).toHaveCount(1);
+  // The view comes back as it was saved, and shows the cluster's failure.
+  await expect(page.getByTestId("search")).toHaveValue("web");
+  await expect(page.locator(".nsfilter")).toContainText("prod");
+  await expect(page.getByTestId("detail").locator(".detail-name")).toHaveText("web");
+  await expect(page.getByTestId("resbody").getByTestId("failed")).toContainText("127.0.0.1:1", { timeout: 60_000 });
+  await shot(page, "10-pinned-unreachable");
+
+  // Middle click and File > Close Tab leave a pinned tab open.
+  await tabs.nth(0).click({ button: "middle" });
+  await app.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu()!.items.find((i) => i.label === "File")!;
+    file.submenu!.items.find((i) => i.label === "Close Tab")!.click();
+  });
+  await expect(page.getByTestId("toast").filter({ hasText: "Pinned tabs stay open" })).toBeVisible();
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(0).click({ button: "right" });
+  await expect(page.getByTestId("tab-close")).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  // Pinning the second tab puts it after the first pinned one.
+  await tabs.nth(1).click({ button: "right" });
+  await page.getByTestId("tab-pin-toggle").click();
+  await expect(page.locator('[data-testid="tab"][data-pinned="true"]')).toHaveCount(2);
+  await expect(tabs.nth(1).locator(".tab-ctx")).toHaveAttribute("title", "other-ctx");
+  // Unpinning the first moves it to the start of the unpinned tabs, after other-ctx.
+  await tabs.nth(0).click({ button: "right" });
+  await expect(page.getByTestId("tab-pin-toggle")).toHaveText("Unpin tab");
+  await page.getByTestId("tab-pin-toggle").click();
+  await expect(tabs.nth(0).locator(".tab-ctx")).toHaveAttribute("title", "other-ctx");
+  await expect(tabs.nth(1)).not.toHaveAttribute("data-pinned", "true");
+  await expect(tabs.nth(1).locator(".tab-x")).toHaveCount(1);
+  await expect
+    .poll(() => JSON.parse(fs.readFileSync(stateFile, "utf8")).tabs.map((t: { context: string; pinned?: boolean; detail?: unknown }) => [t.context, t.pinned === true, !!t.detail]))
+    .toEqual([
+      ["other-ctx", true, false],
+      ["pinned-ctx", false, false],
+    ]);
+  await close(app, userData);
+
+  ({ app, page } = await launch(env));
+  await expect(page.getByTestId("tab")).toHaveCount(2);
+  await expect(page.getByTestId("tab").nth(0)).toHaveAttribute("data-pinned", "true");
+  await expect(page.getByTestId("tab").nth(0).locator(".tab-ctx")).toHaveAttribute("title", "other-ctx");
+  await close(app, userData);
+});

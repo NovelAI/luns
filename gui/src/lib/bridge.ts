@@ -1,7 +1,8 @@
 // Types shared by the Electron main process, the preload script, and the renderer.
-import type { GVR, SearchSpec, SortSpec } from "../api/types";
+import type { GVR, ObjectRef, SearchSpec, SortSpec } from "../api/types";
 
 // Version 2 added column layouts and dropped the per-tab Wide toggle. Version 1 files load with that toggle ignored.
+// Pinned tabs added only optional tab fields, so the version stays 2: an older build loads the file and drops them.
 export const STATE_VERSION = 2;
 export const COMPATIBLE_STATE_VERSIONS = [1, 2];
 
@@ -14,6 +15,13 @@ export interface SavedTab {
   namespaces: string[];
   search: SearchSpec;
   sort: SortSpec;
+  pinned?: boolean;
+  // A pinned tab also keeps its selection and open detail. Unpinned tabs leave them out, so a
+  // launch does not open a detail watch for every restored tab.
+  selected?: number;
+  selectedKey?: string;
+  scrollTop?: number;
+  detail?: ObjectRef;
 }
 
 // ColumnLayout is the user's column order and hidden columns for one kind.
