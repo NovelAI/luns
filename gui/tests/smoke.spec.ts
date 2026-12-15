@@ -1386,3 +1386,66 @@ test("corrupt saved state is discarded, and repeated failed startups enter safe 
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^luns [0-9.]+\n/);
   await close(app, userData);
 });
+
+test("an overflowing tab bar keeps its tabs whole and scrolls with the wheel", async () => {
+  const userData = scratch("tabbar");
+  const kc = path.join(userData, "empty-kubeconfig");
+  fs.writeFileSync(kc, "apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\n");
+  const env = { KUBECONFIG: kc, LUNS_CONFIG: path.join(userData, "config.yaml"), LUNS_USER_DATA_DIR: userData };
+  // Enough tabs to overflow the bar several times over, with the last one active.
+  const tabs = Array.from({ length: 30 }, (_, i) => ({
+    context: `context-${i}`,
+    gvr: { group: "apps", version: "v1", resource: "deployments" },
+    namespaces: [`namespace-${i}`],
+    search: { query: "", caseSensitive: false, regex: false },
+    sort: { column: "", desc: false },
+  }));
+  fs.writeFileSync(path.join(userData, "state.json"), JSON.stringify({ version: 2, tabs, activeTab: tabs.length - 1, columnWidths: {}, columnLayout: {} }));
+  const { app, page } = await launch(env);
+  try {
+    await expect(page.getByTestId("tab")).toHaveCount(tabs.length);
+    const bar = page.getByTestId("tabbar");
+    // geometry reports whether the bar overflows, whether a scrollbar takes any of its height,
+    // which tabs or labels poke out of it vertically, and whether the active tab is fully visible.
+    const geometry = () =>
+      bar.evaluate((el: HTMLElement) => {
+        const box = el.getBoundingClientRect();
+        const top = box.top + el.clientTop;
+        const bottom = top + el.clientHeight;
+        const clipped = [...el.querySelectorAll(".tab, .tab > *")].filter((c) => {
+          const r = c.getBoundingClientRect();
+          return r.height === 0 || r.top < top - 0.5 || r.bottom > bottom + 0.5;
+        }).length;
+        const tab = el.querySelector(".tab")!.getBoundingClientRect();
+        const active = el.querySelector(".tab-active")!.getBoundingClientRect();
+        return {
+          overflows: el.scrollWidth > el.clientWidth,
+          scrollbar: el.offsetHeight - el.clientHeight - parseFloat(getComputedStyle(el).borderTopWidth) - parseFloat(getComputedStyle(el).borderBottomWidth) > 0.5,
+          tabFillsBar: Math.abs(tab.height - el.clientHeight) < 0.5,
+          clipped,
+          activeVisible: active.left >= box.left - 0.5 && active.right <= box.left + el.clientWidth + 0.5,
+          scrollLeft: el.scrollLeft,
+        };
+      });
+    await expect.poll(async () => (await geometry()).activeVisible).toBe(true);
+    const g = await geometry();
+    expect(g).toEqual({ overflows: true, scrollbar: false, tabFillsBar: true, clipped: 0, activeVisible: true, scrollLeft: expect.any(Number) });
+    expect(g.scrollLeft).toBeGreaterThan(0);
+    // Tabs keep their width instead of shrinking to fit.
+    expect(await page.getByTestId("tab").first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await shot(page, "10-tabbar-overflow");
+
+    // A vertical wheel over the bar scrolls it sideways.
+    // The event is dispatched: a real wheel waits for the window to paint, which a hidden test window may never do.
+    await bar.dispatchEvent("wheel", { deltaY: -400, bubbles: true, cancelable: true });
+    await expect.poll(async () => (await geometry()).scrollLeft).toBeLessThan(g.scrollLeft);
+
+    // Activating the first tab scrolls it back into view.
+    await page.evaluate(() => (document.querySelector(".tabbar")!.scrollLeft = 1e6));
+    await page.getByTestId("tab").first().dispatchEvent("mousedown", { button: 0 });
+    await expect(page.getByTestId("tab").first()).toHaveClass(/tab-active/);
+    await expect.poll(async () => (await geometry()).activeVisible).toBe(true);
+  } finally {
+    await close(app, userData);
+  }
+});

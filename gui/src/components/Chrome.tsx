@@ -1,5 +1,5 @@
 // Window chrome: hotbar, sidebar, tab bar, dock, status bar, toasts, and banners.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as P from "../api/protocol";
 import type { ContextInfo, GVR, PortForwardStatus } from "../api/types";
 import { gvrKey, highlightFor, sameGVR, tint } from "../lib/format";
@@ -151,8 +151,26 @@ export function TabBar() {
   const contexts = useStore((s) => s.contexts);
   const cfg = useStore((s) => s.config?.config);
   const resources = useStore((s) => s.resources);
+  const bar = useRef<HTMLDivElement>(null);
+  // The bar has no visible scrollbar, so a vertical wheel scrolls it sideways. The listener is
+  // native because React's wheel listener is passive and cannot stop the page from scrolling.
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  // Keep the active tab in view when it changes or tabs open and close.
+  useEffect(() => {
+    bar.current?.querySelector(".tab-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeId, tabs.length]);
   return (
-    <div className="tabbar" data-testid="tabbar">
+    <div className="tabbar" ref={bar} data-testid="tabbar">
       {tabs.map((t) => {
         const info = contexts.find((c) => c.name === t.context);
         const st = info?.state ?? "Idle";
